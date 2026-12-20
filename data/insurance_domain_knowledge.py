@@ -1,11 +1,11 @@
 """
-Insurance Domain Knowledge Base for AI Avustaa System Prompt.
+Insurance Domain Knowledge Base for AI Insurance Assistant System Prompt.
 
 This module contains comprehensive insurance domain expertise that can be
 reused across different AI providers and easily updated without modifying code.
 
 Usage:
-    from data.insurance_domain_knowledge import get_system_prompt, get_insurance_examples
+    from data.insurance_domain_knowledge import get_full_system_prompt, get_simplified_prompt
 """
 
 from typing import Dict, List
@@ -341,7 +341,7 @@ def get_full_system_prompt() -> str:
     examples = get_example_interactions()
     for example in examples:
         sections.append(f"User: \"{example['user']}\"")
-        sections.append(f"AI Avustaa: \"{example['assistant']}\"")
+        sections.append(f"Assistant: \"{example['assistant']}\"")
         sections.append("")
 
     return "\n".join(sections)
@@ -364,22 +364,6 @@ def get_simplified_prompt() -> str:
     ]
 
     return "\n".join(sections)
-
-
-def add_custom_knowledge(domain: str, content: str) -> None:
-    """
-    Placeholder for adding custom knowledge dynamically.
-
-    Future enhancement: Allow runtime addition of domain-specific knowledge
-    without modifying this file.
-
-    Args:
-        domain: Insurance domain (e.g., "travel", "pet", "cyber")
-        content: Knowledge content to add
-    """
-    # TODO: Implement dynamic knowledge addition
-    # Could use a database or file-based approach
-    pass
 
 
 # Knowledge base metadata

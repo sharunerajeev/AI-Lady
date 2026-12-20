@@ -3,21 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI Avustaa - Insurance Assistant</title>
+    <title>AI Insurance Assistant</title>
 
     <!-- Favicon -->
-    <link rel="icon" type="image/x-icon" href="assets/favicon.ico" />
+    <link rel="icon" type="image/x-icon" href="/static/assets/favicon.ico" />
     <link
       rel="alternate icon"
       type="image/png"
       sizes="32x32"
-      href="assets/favicon-32x32.png"
+      href="/static/assets/favicon-32x32.png"
     />
     <link
       rel="alternate icon"
       type="image/png"
       sizes="16x16"
-      href="assets/favicon-16x16.png"
+      href="/static/assets/favicon-16x16.png"
     />
 
     <!-- Google Fonts -->
@@ -33,84 +33,26 @@
       href="https://fonts.googleapis.com/icon?family=Material+Icons"
       rel="stylesheet"
     />
-    
+
     <!-- Marked.js for Markdown rendering -->
     <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"></script>
-    
+
     <!-- DOMPurify for XSS protection -->
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.8/dist/purify.min.js"></script>
 
     <!-- Stylesheet -->
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="/static/styles.css" />
   </head>
-  <body>
-    <!-- Background Website (Demo Integration) -->
-    <iframe 
-      id="backgroundWebsite" 
-      src="https://www.lahitapiola.fi/en/personal/" 
-      class="background-website"
-      title="Demo Website"
-    ></iframe>
-
-    <!-- Floating Chat Icon (always visible) -->
-    <button class="chat-float-icon" id="chatFloatIcon" aria-label="Toggle chat">
-      <img src="assets/ai_assist_logo.png" alt="AI Avustaa" class="chat-icon-img" />
-      <span class="chat-icon-text">Chat with AI Avustaa</span>
-    </button>
-
-    <!-- Chat Widget Wrapper -->
-    <div class="chat-widget" id="chatWidget">
-      <!-- Widget Header (for popup mode) -->
-      <div class="widget-header">
-        <div class="widget-brand">
-          <div class="widget-brand-icon">
-            <img
-              src="assets/ai_assist_logo.png"
-              alt="AI Avustaa"
-              class="logo-image"
-            />
-          </div>
-          <div class="widget-brand-text">
-            <h2>AI Avustaa</h2>
-            <p>Insurance Assistant</p>
-          </div>
-        </div>
-        <div class="widget-controls">
-          <button
-            class="widget-control-btn"
-            id="minimizeBtn"
-            aria-label="Minimize"
-            title="Minimize"
-          >
-            <span class="material-icons">minimize</span>
-          </button>
-          <button
-            class="widget-control-btn"
-            id="maximizeBtn"
-            aria-label="Maximize"
-            title="Fullscreen"
-          >
-            <span class="material-icons">fullscreen</span>
-          </button>
-          <button
-            class="widget-control-btn"
-            id="closeBtn"
-            aria-label="Close"
-            title="Close"
-          >
-            <span class="material-icons">close</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Fullscreen Header (only visible in fullscreen mode) -->
+  <body class="chat-fullscreen">
+    <div class="chat-widget state-fullscreen" id="chatWidget">
+      <!-- Header -->
       <header class="header fullscreen-only">
         <div class="header-content">
           <div class="brand">
             <div class="brand-icon">
               <img
-                src="assets/ai_assist_logo.png"
-                alt="AI Avustaa logo"
+                src="/static/assets/ai_assist_logo.png"
+                alt="AI Insurance Assistant logo"
                 class="logo-image"
                 width="100%"
                 height="auto"
@@ -118,8 +60,8 @@
               />
             </div>
             <div class="brand-text">
-              <h1>AI Avustaa</h1>
-              <p>Insurance Assistant</p>
+              <h1>AI Insurance Assistant</h1>
+              <p>Policy Q&amp;A &amp; Product Recommendations</p>
             </div>
           </div>
           <div class="header-actions">
@@ -136,22 +78,23 @@
                 </div>
               </div>
             </button>
+            <!-- New Chat Button -->
+            <button
+              class="theme-toggle"
+              id="newChatBtn"
+              aria-label="Start new conversation"
+              title="New conversation"
+            >
+              <span class="material-icons">add_comment</span>
+            </button>
             <!-- Theme Toggle -->
             <button
               class="theme-toggle"
               id="themeToggle"
               aria-label="Toggle theme"
+              title="Toggle light/dark theme"
             >
               <span class="material-icons" id="themeIcon">dark_mode</span>
-            </button>
-            <!-- Exit Fullscreen Button -->
-            <button
-              class="theme-toggle"
-              id="exitFullscreenBtn"
-              aria-label="Exit fullscreen"
-              title="Exit Fullscreen"
-            >
-              <span class="material-icons">fullscreen_exit</span>
             </button>
           </div>
         </div>
@@ -168,20 +111,20 @@
               </div>
               <div class="message-content">
                 <div>
-                  Hello! I'm <strong>AI Avustaa</strong>, your insurance assistant.
+                  Hello! I'm your <strong>AI Insurance Assistant</strong>.
                 </div>
-                <div class="fullscreen-only">
-                  <br />
-                  <div>I'm here to help you with:</div>
-                  <div>• Life, Health, Auto, and Home Insurance</div>
-                  <div>• Claims and Policy Information</div>
-                  <div>• Renewals and Updates</div>
-                  <br />
-                </div>
-                <div>How may I assist you today?</div>
+                <br />
+                <div>I can help you with:</div>
+                <div>• Life, Health, Auto, and Home Insurance questions</div>
+                <div>• Filing claims and understanding policy terms</div>
+                <div>• Personalized insurance plan recommendations</div>
+                <br />
+                <div>How can I help you today?</div>
               </div>
             </div>
-          </div>          <!-- Quick Actions (only in fullscreen) -->
+          </div>
+
+          <!-- Quick Actions -->
           <div class="quick-actions fullscreen-only">
             <div class="quick-actions-grid">
               <button
@@ -207,70 +150,47 @@
               </button>
               <button
                 class="quick-btn"
-                onclick="sendQuickQuestion('How do I renew my policy?')"
-                aria-label="Ask about policy renewal"
+                onclick="sendQuickQuestion('Can you recommend a health insurance plan?')"
+                aria-label="Get a health insurance recommendation"
               >
-                <span class="material-icons">refresh</span> Renew Policy
+                <span class="material-icons">recommend</span> Recommend a Plan
               </button>
             </div>
           </div>
 
-          <!-- Input Area -->        <!-- Input Area -->
-        <div class="input-area">
-          <div id="filePreviewContainer"></div>
-          <div class="input-wrapper">
-            <div class="input-container">
-              <textarea
-                id="messageInput"
-                placeholder="Type your question here..."
-                rows="1"
-                aria-label="Message input"
-              ></textarea>
-              <div class="input-actions">
-                <button
-                  class="input-btn"
-                  id="attachBtn"
-                  title="Attach file (Coming soon)"
-                  aria-label="Attach file"
-                >
-                  <span class="material-icons">attach_file</span>
-                </button>
+          <!-- Input Area -->
+          <div class="input-area">
+            <div class="input-wrapper">
+              <div class="input-container">
+                <textarea
+                  id="messageInput"
+                  placeholder="Type your insurance question here..."
+                  rows="1"
+                  aria-label="Message input"
+                ></textarea>
               </div>
-              <input
-                type="file"
-                id="fileInput"
-                accept=".pdf,.doc,.docx,.txt,.jpg,.png"
-                aria-label="File input"
-              />
+              <button class="send-btn" id="sendBtn" aria-label="Send message">
+                <span id="sendBtnText">
+                  <span class="material-icons">send</span>
+                </span>
+              </button>
             </div>
-            <button class="send-btn" id="sendBtn" aria-label="Send message">
-              <span id="sendBtnText">
-                <span class="material-icons">send</span>
-              </span>
-            </button>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- Footer (only in fullscreen) -->
-    <footer class="footer fullscreen-only">
-      <div class="footer-content">
-        <div>
-          &copy; 2025 AI Avustaa - Insurance Assistant. All rights reserved.
+      <!-- Footer -->
+      <footer class="footer fullscreen-only">
+        <div class="footer-content">
+          <div>AI Insurance Assistant — Powered by FastAPI</div>
         </div>
-        <div class="footer-links">
-          <a href="#" aria-label="Privacy Policy">Privacy</a>
-          <a href="#" aria-label="Terms of Service">Terms</a>
-          <a href="#" aria-label="Contact Support">Contact</a>
-        </div>
-      </div>
-    </footer>
+      </footer>
+    </div>
 
     <!-- Toast Container -->
     <div class="toast-container" id="toastContainer"></div>
 
     <!-- JavaScript -->
-    <script src="script.js"></script>
+    <script src="/static/script.js"></script>
   </body>
 </html>

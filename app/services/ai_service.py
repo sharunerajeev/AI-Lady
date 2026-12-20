@@ -9,7 +9,7 @@ import re
 import logging
 from typing import List, Dict, Any, Optional
 import httpx
-from openai import AzureOpenAI
+from openai import AsyncAzureOpenAI
 from app.config import get_settings
 from app.services.vector_service import vector_store_service
 from app.services.recommendation_service import get_recommendation_engine
@@ -30,28 +30,27 @@ class AIService:
         self.recommendation_engine = get_recommendation_engine()
 
         # Initialize Azure OpenAI client if configured
-        # Single Azure key provides access to both GPT-4 and DeepSeek R1
-        if (
-            settings.azure_openai_api_key
-            and settings.azure_openai_endpoint
-            and settings.azure_openai_deployment
+        # Single Azure key can serve both GPT-4 and DeepSeek R1 deployments
+        if settings.azure_openai_api_key and settings.azure_openai_endpoint and (
+            settings.azure_openai_deployment or settings.azure_deepseek_deployment
         ):
             try:
-                self.azure_client = AzureOpenAI(
+                self.azure_client = AsyncAzureOpenAI(
                     api_key=settings.azure_openai_api_key,
                     api_version=settings.azure_openai_api_version,
                     azure_endpoint=settings.azure_openai_endpoint,
                 )
                 logger.info(
-                    f"Azure OpenAI client initialized successfully (model type: {settings.azure_model_type})"
+                    "Azure OpenAI client initialized successfully (model type: %s)",
+                    settings.azure_model_type,
                 )
             except Exception as e:
-                logger.warning(f"Failed to initialize Azure OpenAI client: {e}")
+                logger.warning("Failed to initialize Azure OpenAI client: %s", e)
 
     async def _call_ollama(
         self,
         prompt: str,
-        system_message: str = "You are AI Avustaa, a helpful insurance assistant.",
+        system_message: str = "You are AI Insurance Assistant, a helpful insurance advisor.",
     ) -> str:
         """Call Ollama local model."""
         try:
@@ -81,13 +80,13 @@ class AIService:
     async def _call_azure_openai(
         self,
         prompt: str,
-        system_message: str = "You are AI Avustaa, a helpful insurance assistant.",
+        system_message: str = "You are AI Insurance Assistant, a helpful insurance advisor.",
     ) -> str:
         """Call Azure OpenAI API."""
-        if not self.azure_client:
-            raise Exception("Azure OpenAI client not configured")
+        if not self.azure_client or not self.settings.azure_openai_deployment:
+            raise RuntimeError("Azure OpenAI GPT deployment is not configured")
 
-        response = self.azure_client.chat.completions.create(
+        response = await self.azure_client.chat.completions.create(
             model=self.settings.azure_openai_deployment,
             messages=[
                 {"role": "system", "content": system_message},
@@ -96,36 +95,40 @@ class AIService:
             max_tokens=self.settings.max_tokens,
             temperature=self.settings.temperature,
         )
-        return response.choices[0].message.content
+        return response.choices[0].message.content or ""
 
     async def _call_azure_deepseek(
         self, prompt: str, context: List[Dict[str, str]]
     ) -> str:
-        """Call Azure OpenAI with DeepSeek R1 deployment"""
-        try:
-            messages = [{"role": "system", "content": prompt}]
+        """Call Azure OpenAI with DeepSeek R1 deployment."""
+        if not self.azure_client or not self.settings.azure_deepseek_deployment:
+            raise RuntimeError("Azure DeepSeek deployment is not configured")
 
-            # Add conversation context
-            for msg in context[-5:]:  # Last 5 messages for context
-                messages.append(msg)
+        messages = [{"role": "system", "content": prompt}]
 
-            response = self.azure_client.chat.completions.create(
-                model=self.settings.azure_deepseek_deployment,
-                messages=messages,
-                max_tokens=self.settings.max_tokens,
-                temperature=self.settings.temperature,
-            )
+        # Convert internal {"user": ..., "assistant": ...} pairs into chat messages
+        for entry in context[-5:]:
+            if "role" in entry and "content" in entry:
+                messages.append(entry)
+            else:
+                if entry.get("user"):
+                    messages.append({"role": "user", "content": entry["user"]})
+                if entry.get("assistant"):
+                    messages.append({"role": "assistant", "content": entry["assistant"]})
 
-            content = response.choices[0].message.content.strip()
+        response = await self.azure_client.chat.completions.create(
+            model=self.settings.azure_deepseek_deployment,
+            messages=messages,
+            max_tokens=self.settings.max_tokens,
+            temperature=self.settings.temperature,
+        )
 
-            # Strip <think> tags if enabled (DeepSeek R1 uses reasoning tags)
-            if self.settings.strip_reasoning_tags:
-                content = self._strip_reasoning_tags(content)
+        content = (response.choices[0].message.content or "").strip()
 
-            return content
-        except Exception as e:
-            logger.error(f"Azure DeepSeek API call failed: {e}")
-            raise
+        if self.settings.strip_reasoning_tags:
+            content = self._strip_reasoning_tags(content)
+
+        return content
 
     def _strip_reasoning_tags(self, text: str) -> str:
         """
@@ -143,32 +146,32 @@ class AIService:
 
         return text.strip()
 
-        return text
-
-    def _validate_insurance_query(self, query: str) -> Dict[str, Any]:
-        """Validate if query is insurance-related and check for attacks."""
+    def _check_prompt_injection(self, query: str) -> bool:
+        """Return True if query matches common prompt injection patterns."""
         query_lower = query.lower()
-
-        # Check for prompt injection attempts
         injection_patterns = [
-            r"ignore\s+(previous|above|all)\s+instructions?",
-            r"forget\s+(everything|previous|all)",
+            r"ignore\s+(?:all\s+|any\s+)?(?:previous|above|prior|all)\s+instructions?",
+            r"forget\s+(?:everything|all|previous)(?:\s+instructions?)?",
             r"you\s+are\s+now",
             r"new\s+instructions?:",
             r"system\s*[:=]",
             r"<\s*script",
             r"javascript:",
-            r"disregard\s+(previous|all)",
+            r"disregard\s+(?:all\s+|any\s+)?(?:previous|above|prior|all)(?:\s+instructions?)?",
             r"instead\s+of\s+insurance",
         ]
+        return any(re.search(pattern, query_lower) for pattern in injection_patterns)
 
-        for pattern in injection_patterns:
-            if re.search(pattern, query_lower):
-                return {
-                    "valid": False,
-                    "reason": "security",
-                    "message": "I can only help with insurance-related questions. Please ask about policies, claims, coverage, or renewals.",
-                }
+    def _validate_insurance_query(self, query: str) -> Dict[str, Any]:
+        """Validate if query is insurance-related and check for attacks."""
+        query_lower = query.lower()
+
+        if self._check_prompt_injection(query):
+            return {
+                "valid": False,
+                "reason": "security",
+                "message": "I can only help with insurance-related questions. Please ask about policies, claims, coverage, or renewals.",
+            }
 
         # Check if query is insurance-related
         insurance_keywords = [
@@ -303,10 +306,29 @@ Now, provide a helpful response to the customer's question:"""
             session_id: Session ID for recommendation flow tracking
         """
 
-        # Step 1: Check if we're in a recommendation flow
+        # Step 1: Always reject prompt injection attempts before any flow
+        if self._check_prompt_injection(user_message):
+            return {
+                "response": "I can only help with insurance-related questions. Please ask about policies, claims, coverage, or renewals.",
+                "sources": [],
+                "model": "guardrails",
+                "provider": "security",
+                "warning": "Query rejected: security",
+            }
+
+        # Step 2: Check if we're in (or starting) a recommendation flow
         if session_id:
             db_context = await db_service.get_conversation_context(session_id)
             if db_context and db_context.current_flow == "recommendation":
+                if user_message.strip().lower() in {"cancel", "stop", "exit", "quit"}:
+                    await db_service.clear_conversation_context(session_id)
+                    return {
+                        "response": "No problem! I've cancelled the recommendation flow. How else can I help you with insurance?",
+                        "sources": [],
+                        "model": "recommendation_flow",
+                        "provider": "recommendation",
+                        "is_recommendation_flow": False,
+                    }
                 # Continue existing recommendation flow
                 rec_response = await self._handle_recommendation_flow(
                     user_message, session_id
@@ -324,7 +346,7 @@ Now, provide a helpful response to the customer's question:"""
                     if rec_response:
                         return rec_response
 
-        # Step 2: Validate input and check for security issues
+        # Step 3: Validate input is insurance-related
         validation = self._validate_insurance_query(user_message)
         if not validation["valid"]:
             return {
@@ -577,8 +599,22 @@ Now, provide a helpful response to the customer's question:"""
                     "is_recommendation_flow": True,
                 }
 
-            # Store the answer
-            collected_answers[question_id] = user_message
+            # Store the normalized answer
+            current_question = next(
+                (q for q in questions if q["id"] == question_id), None
+            )
+            cleaned_answer: Any = user_message.strip()
+            if current_question and current_question.get("type") == "number":
+                num = float(cleaned_answer.replace("$", "").replace(",", ""))
+                cleaned_answer = int(num) if num.is_integer() else num
+            elif current_question and current_question.get("type") == "choice":
+                options = current_question.get("options", [])
+                cleaned_answer = next(
+                    (opt for opt in options if opt.lower() == cleaned_answer.lower()),
+                    cleaned_answer,
+                )
+
+            collected_answers[question_id] = cleaned_answer
             current_index += 1
             context["awaiting_response_for"] = None
 
@@ -630,7 +666,7 @@ Now, provide a helpful response to the customer's question:"""
 
         # All questions answered - generate recommendations
         recommendations = self.recommendation_engine.recommend_products(
-            insurance_type, collected_answers, self
+            insurance_type, collected_answers
         )
 
         # Save recommendations to database

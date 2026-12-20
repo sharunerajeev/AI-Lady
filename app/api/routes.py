@@ -2,17 +2,16 @@
 API routes for the AI Insurance Assistant.
 """
 
-from typing import Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
+import json
 import uuid
 import httpx
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from app.api.schemas import (
     ChatRequest,
     ChatResponse,
     ConversationHistoryResponse,
     HealthResponse,
-    ErrorResponse,
 )
 from app.services.ai_service import ai_service
 from app.services.database_service import db_service
@@ -36,7 +35,11 @@ async def health_check():
     # Determine active model
     active_model = None
     if settings.model_provider == "azure":
-        active_model = settings.azure_model_type
+        active_model = (
+            settings.azure_deepseek_deployment
+            if settings.azure_model_type == "deepseek-r1"
+            else settings.azure_openai_deployment
+        ) or settings.azure_model_type
     elif settings.model_provider == "ollama":
         active_model = settings.ollama_model
 
@@ -51,9 +54,8 @@ async def health_check():
         except Exception:
             pass
 
-    # Check Azure OpenAI (supports both GPT-4 and DeepSeek R1)
-    if settings.model_provider == "azure" and settings.azure_openai_api_key:
-        provider_status["azure"] = True
+    # Check Azure OpenAI (requires key, endpoint, and active deployment)
+    provider_status["azure"] = settings.azure_configured
 
     return HealthResponse(
         status="healthy",
@@ -111,7 +113,7 @@ async def chat(request: ChatRequest):
             sources=ai_response.get("sources", []),
             model=ai_response["model"],
             provider=ai_response.get("provider", "unknown"),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     except Exception as e:
@@ -122,7 +124,9 @@ async def chat(request: ChatRequest):
 
 
 @router.get("/conversations/{session_id}", response_model=ConversationHistoryResponse)
-async def get_conversation_history(session_id: str, limit: int = 10):
+async def get_conversation_history(
+    session_id: str, limit: int = Query(10, ge=1, le=100)
+):
     """
     Get conversation history for a session.
 
@@ -203,7 +207,7 @@ async def reload_knowledge_base():
             "status": "success",
             "message": result["message"],
             "total_items": result["total_items"],
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as e:
         raise HTTPException(
@@ -220,6 +224,8 @@ async def get_knowledge_stats():
     Returns information about loaded FAQs, categories, and sources.
     """
     try:
+        if not vector_store_service.faqs:
+            vector_store_service.initialize_knowledge_base()
         faqs = vector_store_service.faqs
 
         # Count by category
@@ -237,7 +243,7 @@ async def get_knowledge_stats():
             "total_items": len(faqs),
             "categories": categories,
             "priorities": priorities,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as e:
         raise HTTPException(
@@ -344,8 +350,6 @@ async def get_user_preferences(session_id: str, insurance_type: str = None):
     - **insurance_type**: Optional filter by insurance type
     """
     try:
-        import json
-
         preferences = await db_service.get_user_preferences(session_id, insurance_type)
 
         result = []

@@ -433,6 +433,28 @@ class TestRecommendationEngine:
                     rec["match_percentage"] > 0
                 ), f"Match percentage is 0 for {rec['product']['name']}"
 
+    def test_recommend_accepts_string_numeric_inputs(self):
+        """Test scoring safely handles stringified numbers from chat flows."""
+        requirements = {
+            "age": "35",
+            "employment_status": "employed",
+            "family_size": "3",
+            "pre_existing_conditions": "no",
+            "budget": "700",
+            "coverage_preference": "family_benefits",
+        }
+        recommendations = self.engine.recommend_products(
+            "health_insurance", requirements
+        )
+        assert len(recommendations) > 0
+        assert "Family" in recommendations[0]["product"]["name"]
+
+        is_valid, error = self.engine.validate_answer(
+            "health_insurance", "employment_status", "Employed"
+        )
+        assert is_valid is True
+        assert error is None
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

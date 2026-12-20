@@ -5,16 +5,28 @@ Analyzes customer requirements and matches them with suitable products
 
 import logging
 from typing import Dict, List, Any, Optional
-from datetime import datetime
 from data.product_catalog import PRODUCT_CATALOG, QUESTIONNAIRES
 
 logger = logging.getLogger(__name__)
 
 
+def _to_number(value: Any, default: Optional[float] = None) -> Optional[float]:
+    """Safely convert numeric-like input (including strings) to float."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        cleaned = str(value).strip().replace("$", "").replace(",", "")
+        return float(cleaned)
+    except (ValueError, TypeError):
+        return default
+
+
 class RecommendationEngine:
     """
-    AI-powered recommendation engine that matches customer requirements
-    to insurance products using rule-based scoring and ML-ready architecture
+    Rule-based recommendation engine that matches customer requirements
+    to insurance products.
     """
 
     def __init__(self):
@@ -71,8 +83,11 @@ class RecommendationEngine:
             except (ValueError, TypeError):
                 return False, "Please provide a valid number"
 
-        if question["type"] == "choice" and answer not in question.get("options", []):
-            return False, f"Please choose from: {', '.join(question['options'])}"
+        if question["type"] == "choice":
+            options = question.get("options", [])
+            normalized_options = {opt.lower() for opt in options}
+            if str(answer).strip().lower() not in normalized_options:
+                return False, f"Please choose from: {', '.join(options)}"
 
         return True, None
 
@@ -155,8 +170,8 @@ class RecommendationEngine:
         reasons = []
 
         # Age eligibility (critical - must match)
-        age = req.get("age")
-        if age:
+        age = _to_number(req.get("age"))
+        if age is not None:
             eligibility = product["eligibility"]
             if eligibility["min_age"] <= age <= eligibility["max_age"]:
                 score += 20
@@ -165,13 +180,13 @@ class RecommendationEngine:
                 return 0, ["Age not within eligible range"]
 
         # Family size matching
-        family_size = req.get("family_size", 1)
+        family_size = _to_number(req.get("family_size"), 1)
         if family_size == 1 and product["type"] == "Individual":
             score += 25
             reasons.append("Perfect for individual coverage")
         elif family_size > 1 and product["type"] == "Family":
             score += 30
-            reasons.append(f"Designed for families of {family_size}")
+            reasons.append(f"Designed for families of {int(family_size)}")
             if "family_size" in product["eligibility"]:
                 fam_elig = product["eligibility"]["family_size"]
                 if fam_elig["min"] <= family_size <= fam_elig["max"]:
@@ -199,8 +214,8 @@ class RecommendationEngine:
             reasons.append("No pre-existing conditions concern")
 
         # Budget matching
-        budget = req.get("budget")
-        if budget:
+        budget = _to_number(req.get("budget"))
+        if budget is not None:
             premium_range = product["monthly_premium_range"]
             min_premium = int(
                 premium_range.split(" - ")[0].replace("$", "").replace(",", "")
@@ -253,8 +268,8 @@ class RecommendationEngine:
         reasons = []
 
         # Age eligibility
-        age = req.get("age")
-        if age:
+        age = _to_number(req.get("age"))
+        if age is not None:
             eligibility = product["eligibility"]
             if eligibility["min_age"] <= age <= eligibility["max_age"]:
                 score += 20
@@ -263,11 +278,11 @@ class RecommendationEngine:
                 return 0, ["Age not within eligible range"]
 
         # Dependents
-        dependents = req.get("dependents", 0)
+        dependents = _to_number(req.get("dependents"), 0)
         if dependents > 0:
             if "Family" in product["name"] or "dependents" in product["eligibility"]:
                 score += 25
-                reasons.append(f"Good coverage for {dependents} dependent(s)")
+                reasons.append(f"Good coverage for {int(dependents)} dependent(s)")
             if dependents >= 2 and "Child coverage" in str(product.get("features", [])):
                 score += 10
                 reasons.append("Includes child coverage riders")
@@ -277,7 +292,7 @@ class RecommendationEngine:
                 reasons.append("Simple coverage for individuals without dependents")
 
         # Income matching
-        income = req.get("annual_income", 0)
+        income = _to_number(req.get("annual_income"), 0)
         if income:
             income_req = product["eligibility"].get("income_requirement", "")
             if "Minimum" in income_req:
@@ -348,9 +363,8 @@ class RecommendationEngine:
         score = 0.0
         reasons = []
 
-        # Age and experience
-        age = req.get("age", 25)
-        experience = req.get("driving_experience", 0)
+        # Age
+        age = _to_number(req.get("age"), 25)
 
         if age >= product["eligibility"]["min_age"]:
             score += 15
@@ -382,17 +396,17 @@ class RecommendationEngine:
             reasons.append("Eligible despite driving history")
 
         # Vehicle count
-        vehicle_count = req.get("vehicle_count", 1)
+        vehicle_count = _to_number(req.get("vehicle_count"), 1)
         if vehicle_count > 1 and "Multi-Vehicle" in product["type"]:
             score += 30
-            reasons.append(f"Multi-vehicle discount for {vehicle_count} vehicles")
+            reasons.append(f"Multi-vehicle discount for {int(vehicle_count)} vehicles")
         elif vehicle_count == 1 and "Multi-Vehicle" not in product["type"]:
             score += 20
             reasons.append("Perfect for single vehicle coverage")
 
         # Vehicle age and value
         vehicle_age = req.get("vehicle_age", "new_0-3_years")
-        vehicle_value = req.get("vehicle_value", 20000)
+        vehicle_value = _to_number(req.get("vehicle_value"), 20000)
 
         if vehicle_age == "very_old_10+_years" or vehicle_value < 5000:
             if "Liability Only" in product["type"]:
@@ -445,7 +459,7 @@ class RecommendationEngine:
             return 0, ["Property type not covered by this plan"]
 
         # Property value matching
-        prop_value = req.get("property_value", 0)
+        prop_value = _to_number(req.get("property_value"), 0)
         if prop_value:
             value_range = product["eligibility"]["home_value"]
 
@@ -493,7 +507,7 @@ class RecommendationEngine:
                         reasons.append("You may be over-insured with this plan")
 
         # Property age
-        prop_age = req.get("property_age", 0)
+        prop_age = _to_number(req.get("property_age"), 0)
         age_pref = product["eligibility"]["property_age"]
 
         if "Any" in age_pref:
@@ -529,7 +543,7 @@ class RecommendationEngine:
             reasons.append("Adequate coverage for mortgaged property")
 
         # Contents value
-        contents = req.get("contents_value", 0)
+        contents = _to_number(req.get("contents_value"), 0)
         if (
             contents > 100000
             and "high-value personal property"

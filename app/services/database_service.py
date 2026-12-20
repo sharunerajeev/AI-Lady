@@ -4,9 +4,9 @@ Database service for managing conversations and database operations.
 
 import json
 from typing import List, Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy import select, desc, update
+from sqlalchemy import select, desc
 from app.models.database import (
     Base,
     Conversation,
@@ -50,8 +50,8 @@ class DatabaseService:
                 session_id=session_id,
                 user_message=user_message,
                 assistant_message=assistant_message,
-                timestamp=datetime.utcnow(),
-                is_recommendation_flow=1 if is_recommendation_flow else 0,
+                timestamp=datetime.now(timezone.utc),
+                is_recommendation_flow=bool(is_recommendation_flow),
                 context_data=json.dumps(context_data) if context_data else None,
             )
             session.add(conversation)
@@ -133,7 +133,7 @@ class DatabaseService:
                     json.dumps(collected_answers) if collected_answers else None
                 )
                 context.awaiting_response_for = awaiting_response_for
-                context.updated_at = datetime.utcnow()
+                context.updated_at = datetime.now(timezone.utc)
             else:
                 # Create new
                 context = ConversationContext(
