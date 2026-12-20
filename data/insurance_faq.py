@@ -1,6 +1,6 @@
 """
-Mock insurance FAQ data for the POC.
-This includes common questions about various insurance types.
+Default insurance FAQ knowledge base.
+Provides baseline Q&A entries across major insurance categories.
 """
 
 INSURANCE_FAQ_DATA = [

@@ -1,46 +1,46 @@
-version: '3.8'
-
 services:
-  # FastAPI Backend with Integrated Web UI
   app:
     build: .
     container_name: insurance_assistant
     ports:
-      - "8000:8000"
+      - "${PORT:-8000}:8000"
     environment:
-      # AI Provider Configuration
-      - MODEL_PROVIDER=${MODEL_PROVIDER:-ollama}
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-phi3:mini}
-      
-      # Azure OpenAI (if using)
-      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
-      - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT}
-      - AZURE_OPENAI_DEPLOYMENT=${AZURE_OPENAI_DEPLOYMENT}
-      
-      # Application Settings
-      - DATABASE_URL=sqlite+aiosqlite:///./data/insurance_assistant.db
+      - APP_NAME=${APP_NAME:-AI Insurance Assistant}
+      - DEBUG=${DEBUG:-false}
       - HOST=0.0.0.0
       - PORT=8000
-      - DEBUG=${DEBUG:-False}
+      - CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - MODEL_PROVIDER=${MODEL_PROVIDER:-fallback}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-phi3:mini}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY:-}
+      - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT:-}
+      - AZURE_OPENAI_API_VERSION=${AZURE_OPENAI_API_VERSION:-2024-02-15-preview}
+      - AZURE_OPENAI_DEPLOYMENT=${AZURE_OPENAI_DEPLOYMENT:-}
+      - AZURE_DEEPSEEK_DEPLOYMENT=${AZURE_DEEPSEEK_DEPLOYMENT:-}
+      - AZURE_MODEL_TYPE=${AZURE_MODEL_TYPE:-gpt-4}
+      - MAX_TOKENS=${MAX_TOKENS:-2000}
+      - TEMPERATURE=${TEMPERATURE:-0.7}
+      - STRIP_REASONING_TAGS=${STRIP_REASONING_TAGS:-true}
+      - DATABASE_URL=sqlite+aiosqlite:///./storage/insurance_assistant.db
     volumes:
-      - ./data:/app/data
-      - ./insurance_assistant.db:/app/insurance_assistant.db
-      - ./static:/app/static
-    command: python main.py
+      - app_storage:/app/storage
+      - ./knowledge_base:/app/knowledge_base:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=5)",
+        ]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
-    networks:
-      - insurance_network
+      start_period: 15s
     restart: unless-stopped
 
-networks:
-  insurance_network:
-    driver: bridge
-
 volumes:
-  data:
+  app_storage:

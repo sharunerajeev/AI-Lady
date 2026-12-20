@@ -2,9 +2,13 @@
 Pydantic schemas for API request/response validation.
 """
 
-from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class ChatRequest(BaseModel):
@@ -29,7 +33,7 @@ class ChatResponse(BaseModel):
     )
     model: str = Field(..., description="Model used for response")
     provider: str = Field(..., description="AI provider used")
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=_utc_now)
 
 
 class ConversationHistoryResponse(BaseModel):
@@ -48,13 +52,7 @@ class HealthResponse(BaseModel):
     version: str
     azure_configured: bool
     model_provider: str = Field(..., description="Current model provider")
-    available_providers: Dict[str, bool] = Field(
+    available_providers: Dict[str, Any] = Field(
         default_factory=dict, description="Status of each AI provider"
     )
-
-
-class ErrorResponse(BaseModel):
-    """Response model for errors."""
-
-    error: str
-    detail: Optional[str] = None
+    active_model: Optional[str] = Field(None, description="Currently active AI model")

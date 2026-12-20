@@ -3,12 +3,11 @@ const state = {
   sessionId: null,
   isLoading: false,
   theme: localStorage.getItem("theme") || "light",
-  attachedFile: null,
   systemStatus: null,
 };
 
-// API Configuration
-const API_BASE_URL = "http://localhost:8000/api/v1";
+// Relative API base URL works across localhost, Docker, and reverse proxies
+const API_BASE_URL = "/api/v1";
 
 // Initialize
 document.addEventListener("DOMContentLoaded", () => {
@@ -33,7 +32,9 @@ function toggleTheme() {
 
 function updateThemeIcon() {
   const themeIcon = document.getElementById("themeIcon");
-  themeIcon.textContent = state.theme === "light" ? "dark_mode" : "light_mode";
+  if (themeIcon) {
+    themeIcon.textContent = state.theme === "light" ? "dark_mode" : "light_mode";
+  }
 }
 
 // Event Listeners
@@ -41,21 +42,39 @@ function initEventListeners() {
   const messageInput = document.getElementById("messageInput");
   const sendBtn = document.getElementById("sendBtn");
   const themeToggle = document.getElementById("themeToggle");
-  const attachBtn = document.getElementById("attachBtn");
-  const fileInput = document.getElementById("fileInput");
+  const newChatBtn = document.getElementById("newChatBtn");
 
   messageInput.addEventListener("keydown", handleKeyDown);
   messageInput.addEventListener("input", autoResizeTextarea);
   sendBtn.addEventListener("click", sendMessage);
   themeToggle.addEventListener("click", toggleTheme);
 
-  // File attachment (for future use)
-  attachBtn.addEventListener("click", () => {
-    showToast("File attachment feature coming soon!", "info", "attach_file");
-    // fileInput.click(); // Enable when ready
-  });
+  if (newChatBtn) {
+    newChatBtn.addEventListener("click", startNewConversation);
+  }
+}
 
-  fileInput.addEventListener("change", handleFileSelect);
+function startNewConversation() {
+  state.sessionId = null;
+  const chatArea = document.getElementById("chatArea");
+  chatArea.innerHTML = `
+    <div class="message bot">
+      <div class="message-avatar">
+        <span class="material-icons">smart_toy</span>
+      </div>
+      <div class="message-content">
+        <div>Hello! I'm your <strong>AI Insurance Assistant</strong>.</div>
+        <br />
+        <div>I can help you with:</div>
+        <div>• Life, Health, Auto, and Home Insurance questions</div>
+        <div>• Filing claims and understanding policy terms</div>
+        <div>• Personalized insurance plan recommendations</div>
+        <br />
+        <div>How can I help you today?</div>
+      </div>
+    </div>
+  `;
+  showToast("Started a new conversation", "info", "add_comment");
 }
 
 function handleKeyDown(event) {
@@ -75,6 +94,9 @@ function autoResizeTextarea() {
 async function checkSystemStatus() {
   try {
     const response = await fetch(`${API_BASE_URL}/health`);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
     const data = await response.json();
     state.systemStatus = data;
     updateStatusUI(data);
@@ -106,7 +128,7 @@ function updateStatusUI(status) {
     .map(
       ([name, available]) => `
       <div class="status-item">
-        <span>${name.charAt(0).toUpperCase() + name.slice(1)}</span>
+        <span>${escapeHtml(name.charAt(0).toUpperCase() + name.slice(1))}</span>
         <span class="status-badge ${available ? "online" : "offline"}">
           ${available ? "✓ Available" : "✗ Unavailable"}
         </span>
@@ -122,12 +144,20 @@ function updateStatusUI(status) {
     </div>
     <div class="status-item">
       <span>Version</span>
-      <span>${status.version || "N/A"}</span>
+      <span>${escapeHtml(String(status.version || "N/A"))}</span>
     </div>
     <div class="status-item">
       <span>Active Provider</span>
-      <span>${status.model_provider || "N/A"}</span>
+      <span>${escapeHtml(String(status.model_provider || "N/A"))}</span>
     </div>
+    ${
+      status.active_model
+        ? `<div class="status-item">
+      <span>Active Model</span>
+      <span>${escapeHtml(String(status.active_model))}</span>
+    </div>`
+        : ""
+    }
     ${providerList}
   `;
 }
@@ -147,12 +177,10 @@ async function sendMessage() {
   state.isLoading = true;
   updateSendButton(true);
 
-  // Add user message
   addMessage("user", message);
   input.value = "";
   autoResizeTextarea();
 
-  // Show typing indicator
   const typingId = addTypingIndicator();
 
   try {
@@ -173,20 +201,15 @@ async function sendMessage() {
 
     const data = await response.json();
 
-    // Store session ID
     if (data.session_id && !state.sessionId) {
       state.sessionId = data.session_id;
     }
 
-    // Remove typing indicator
     removeTypingIndicator(typingId);
 
-    // Add bot response with metadata
     const metadata = {
       provider: data.provider || "N/A",
       model: data.model || "N/A",
-      cost: data.cost || "N/A",
-      time: data.processing_time || "N/A",
     };
     addMessage("bot", data.response, metadata);
   } catch (error) {
@@ -195,8 +218,8 @@ async function sendMessage() {
 
     addMessage(
       "bot",
-      "I apologize, but I'm having trouble connecting to the backend service. Please ensure the server is running and try again.",
-      { provider: "Error", model: "N/A", cost: "N/A", time: "N/A" }
+      "I'm having trouble connecting to the backend service. Please ensure the server is running and try again.",
+      { provider: "error", model: "N/A" }
     );
 
     showToast(
@@ -225,38 +248,26 @@ function addMessage(type, content, metadata = null) {
   contentDiv.className = "message-content";
 
   const textDiv = document.createElement("div");
-  textDiv.innerHTML = escapeHtml(content).replace(/\n/g, "<br>");
+  if (type === "user") {
+    textDiv.textContent = content;
+    textDiv.style.whiteSpace = "pre-wrap";
+  } else {
+    textDiv.innerHTML = formatMessageContent(content);
+  }
   contentDiv.appendChild(textDiv);
 
-  // Add metadata tooltip for bot messages
   if (type === "bot" && metadata) {
     const metadataDiv = document.createElement("div");
     metadataDiv.className = "message-metadata";
     metadataDiv.innerHTML = `
       <div class="metadata-item">
         <span>Provider:</span>
-        <span>${metadata.provider}</span>
+        <span>${escapeHtml(String(metadata.provider))}</span>
       </div>
       <div class="metadata-item">
         <span>Model:</span>
-        <span>${metadata.model}</span>
+        <span>${escapeHtml(String(metadata.model))}</span>
       </div>
-      ${
-        metadata.cost && metadata.cost !== "N/A"
-          ? `<div class="metadata-item">
-        <span>Cost:</span>
-        <span>${metadata.cost}</span>
-      </div>`
-          : ""
-      }
-      ${
-        metadata.time && metadata.time !== "N/A"
-          ? `<div class="metadata-item">
-        <span>Time:</span>
-        <span>${metadata.time}s</span>
-      </div>`
-          : ""
-      }
     `;
     contentDiv.appendChild(metadataDiv);
   }
@@ -265,7 +276,6 @@ function addMessage(type, content, metadata = null) {
   messageDiv.appendChild(contentDiv);
   chatArea.appendChild(messageDiv);
 
-  // Smooth scroll to bottom
   chatArea.scrollTo({
     top: chatArea.scrollHeight,
     behavior: "smooth",
@@ -331,35 +341,6 @@ function updateSendButton(loading) {
   }
 }
 
-// File Handling (for future PDF support)
-function handleFileSelect(event) {
-  const file = event.target.files[0];
-  if (!file) return;
-
-  state.attachedFile = file;
-  showFilePreview(file);
-  showToast(`File "${file.name}" attached`, "success");
-}
-
-function showFilePreview(file) {
-  const container = document.getElementById("filePreviewContainer");
-  container.innerHTML = `
-    <div class="file-preview">
-      <span class="material-icons">attach_file</span>
-      <span>${file.name}</span>
-      <button class="file-preview-remove" onclick="removeFile()">
-        <span class="material-icons">close</span>
-      </button>
-    </div>
-  `;
-}
-
-function removeFile() {
-  state.attachedFile = null;
-  document.getElementById("filePreviewContainer").innerHTML = "";
-  document.getElementById("fileInput").value = "";
-}
-
 // Toast Notifications
 function showToast(message, type = "info", icon = null) {
   const container = document.getElementById("toastContainer");
@@ -407,7 +388,6 @@ function showToast(message, type = "info", icon = null) {
 
   container.appendChild(toast);
 
-  // Auto remove after 5 seconds
   setTimeout(() => {
     toast.style.animation = "toastSlideIn 0.3s reverse";
     setTimeout(() => toast.remove(), 300);
@@ -421,5 +401,39 @@ function escapeHtml(text) {
   return div.innerHTML;
 }
 
+function formatMessageContent(content) {
+  if (typeof marked !== "undefined") {
+    marked.setOptions({
+      breaks: true,
+      gfm: true,
+      headerIds: false,
+      mangle: false,
+    });
+
+    let html = marked.parse(content);
+
+    if (typeof DOMPurify !== "undefined") {
+      html = DOMPurify.sanitize(html, {
+        ALLOWED_TAGS: [
+          "p", "br", "strong", "em", "u", "code", "pre",
+          "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6",
+          "a", "table", "thead", "tbody", "tr", "th", "td",
+          "div", "span",
+        ],
+        ALLOWED_ATTR: ["href", "class", "style"],
+      });
+    }
+
+    return html;
+  }
+
+  let formatted = escapeHtml(content);
+  formatted = formatted.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  formatted = formatted.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  formatted = formatted.replace(/`([^`]+)`/g, "<code>$1</code>");
+  formatted = formatted.replace(/\n/g, "<br>");
+  return formatted;
+}
+
 // Periodic status check
-setInterval(checkSystemStatus, 30000); // Check every 30 seconds
+setInterval(checkSystemStatus, 30000);

@@ -2,16 +2,16 @@
 API routes for the AI Insurance Assistant.
 """
 
-from typing import Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
+import json
 import uuid
-from fastapi import APIRouter, HTTPException, status
+import httpx
+from fastapi import APIRouter, HTTPException, Query, status
 from app.api.schemas import (
     ChatRequest,
     ChatResponse,
     ConversationHistoryResponse,
     HealthResponse,
-    ErrorResponse,
 )
 from app.services.ai_service import ai_service
 from app.services.database_service import db_service
@@ -26,35 +26,45 @@ async def health_check():
     """Health check endpoint."""
     settings = get_settings()
 
-    # Check which providers are configured
-    providers_status = {
-        "fallback": True,  # Always available
+    # Check AI provider status
+    provider_status = {
         "ollama": False,
-        "azure": bool(
-            settings.azure_openai_api_key
-            and settings.azure_openai_endpoint
-            and settings.azure_openai_api_key != "your_azure_api_key_here"
-        ),
+        "azure": False,
     }
 
-    # Try to check if Ollama is running
-    try:
-        import httpx
+    # Determine active model
+    active_model = None
+    if settings.model_provider == "azure":
+        active_model = (
+            settings.azure_deepseek_deployment
+            if settings.azure_model_type == "deepseek-r1"
+            else settings.azure_openai_deployment
+        ) or settings.azure_model_type
+    elif settings.model_provider == "ollama":
+        active_model = settings.ollama_model
 
-        async with httpx.AsyncClient(timeout=2.0) as client:
-            response = await client.get(f"{settings.ollama_base_url}/api/tags")
-            if response.status_code == 200:
-                providers_status["ollama"] = True
-    except:
-        pass
+    # Check Ollama
+    if settings.model_provider == "ollama":
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    f"{settings.ollama_base_url}/api/tags", timeout=2.0
+                )
+                provider_status["ollama"] = response.status_code == 200
+        except Exception:
+            pass
+
+    # Check Azure OpenAI (requires key, endpoint, and active deployment)
+    provider_status["azure"] = settings.azure_configured
 
     return HealthResponse(
         status="healthy",
         app_name=settings.app_name,
         version=settings.app_version,
-        azure_configured=providers_status["azure"],
+        azure_configured=provider_status["azure"],
         model_provider=settings.model_provider,
-        available_providers=providers_status,
+        available_providers=provider_status,
+        active_model=active_model,
     )
 
 
@@ -79,14 +89,22 @@ async def chat(request: ChatRequest):
 
         # Get AI response
         ai_response = await ai_service.get_response(
-            request.message, conversation_history, provider=request.provider
+            request.message,
+            conversation_history,
+            provider=request.provider,
+            session_id=session_id,
         )
 
-        # Save conversation
+        # Save conversation with recommendation flow tracking
+        is_rec_flow = ai_response.get("is_recommendation_flow", False)
+        context_data = ai_response.get("context") if is_rec_flow else None
+
         await db_service.save_conversation(
             session_id=session_id,
             user_message=request.message,
             assistant_message=ai_response["response"],
+            is_recommendation_flow=is_rec_flow,
+            context_data=context_data,
         )
 
         return ChatResponse(
@@ -95,7 +113,7 @@ async def chat(request: ChatRequest):
             sources=ai_response.get("sources", []),
             model=ai_response["model"],
             provider=ai_response.get("provider", "unknown"),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     except Exception as e:
@@ -106,7 +124,9 @@ async def chat(request: ChatRequest):
 
 
 @router.get("/conversations/{session_id}", response_model=ConversationHistoryResponse)
-async def get_conversation_history(session_id: str, limit: int = 10):
+async def get_conversation_history(
+    session_id: str, limit: int = Query(10, ge=1, le=100)
+):
     """
     Get conversation history for a session.
 
@@ -187,7 +207,7 @@ async def reload_knowledge_base():
             "status": "success",
             "message": result["message"],
             "total_items": result["total_items"],
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as e:
         raise HTTPException(
@@ -204,6 +224,8 @@ async def get_knowledge_stats():
     Returns information about loaded FAQs, categories, and sources.
     """
     try:
+        if not vector_store_service.faqs:
+            vector_store_service.initialize_knowledge_base()
         faqs = vector_store_service.faqs
 
         # Count by category
@@ -221,10 +243,130 @@ async def get_knowledge_stats():
             "total_items": len(faqs),
             "categories": categories,
             "priorities": priorities,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error getting knowledge stats: {str(e)}",
+        )
+
+
+# ========== RECOMMENDATION ENDPOINTS ==========
+
+
+@router.get("/recommendations/{session_id}")
+async def get_recommendation_history(
+    session_id: str, insurance_type: str = None, limit: int = 10
+):
+    """
+    Get recommendation history for a session.
+
+    - **session_id**: Session ID to retrieve recommendations for
+    - **insurance_type**: Optional filter by insurance type
+    - **limit**: Maximum number of recommendations to return
+    """
+    try:
+        recommendations = await db_service.get_recommendation_history(
+            session_id, insurance_type, limit
+        )
+
+        result = []
+        for rec in recommendations:
+            result.append(
+                {
+                    "id": rec.id,
+                    "insurance_type": rec.insurance_type,
+                    "product_id": rec.product_id,
+                    "product_name": rec.product_name,
+                    "match_score": rec.match_score,
+                    "match_reasons": rec.match_reasons,
+                    "user_requirements": rec.user_requirements,
+                    "recommended_at": rec.recommended_at.isoformat(),
+                    "user_feedback": rec.user_feedback,
+                    "feedback_notes": rec.feedback_notes,
+                }
+            )
+
+        return {
+            "session_id": session_id,
+            "recommendations": result,
+            "count": len(result),
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error retrieving recommendations: {str(e)}",
+        )
+
+
+@router.post("/recommendations/{recommendation_id}/feedback")
+async def update_recommendation_feedback(
+    recommendation_id: int, feedback: str, notes: str = None
+):
+    """
+    Update feedback for a recommendation.
+
+    - **recommendation_id**: ID of the recommendation
+    - **feedback**: Feedback type (accepted, rejected, pending)
+    - **notes**: Optional feedback notes
+    """
+    if feedback not in ["accepted", "rejected", "pending"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Feedback must be 'accepted', 'rejected', or 'pending'",
+        )
+
+    try:
+        recommendation = await db_service.update_recommendation_feedback(
+            recommendation_id, feedback, notes
+        )
+
+        if not recommendation:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Recommendation not found"
+            )
+
+        return {
+            "message": "Feedback saved successfully",
+            "recommendation_id": recommendation_id,
+            "feedback": feedback,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error saving feedback: {str(e)}",
+        )
+
+
+@router.get("/preferences/{session_id}")
+async def get_user_preferences(session_id: str, insurance_type: str = None):
+    """
+    Get saved user preferences.
+
+    - **session_id**: Session ID
+    - **insurance_type**: Optional filter by insurance type
+    """
+    try:
+        preferences = await db_service.get_user_preferences(session_id, insurance_type)
+
+        result = []
+        for pref in preferences:
+            result.append(
+                {
+                    "id": pref.id,
+                    "insurance_type": pref.insurance_type,
+                    "requirements": json.loads(pref.requirements),
+                    "created_at": pref.created_at.isoformat(),
+                    "updated_at": pref.updated_at.isoformat(),
+                }
+            )
+
+        return {"session_id": session_id, "preferences": result, "count": len(result)}
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error retrieving preferences: {str(e)}",
         )
